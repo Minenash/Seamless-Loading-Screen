@@ -19,12 +19,16 @@ public abstract class ClientCommonNetworkHandlerMixin {
 
     @Inject(method = "onDisconnect", at = @At("HEAD"), cancellable = true)
     private void onServerOrderedDisconnect(DisconnectionDetails info, CallbackInfo ci) {
-        if (seamless_loading_screen$haltDisconnect) {
-            OnLeaveHelper.beginScreenshotTask(() -> this.onDisconnect(info));
-
-            ci.cancel();
+        if (!seamless_loading_screen$haltDisconnect) {
+            // This is the disconnect that the screenshot task runs, so let it through
+            seamless_loading_screen$haltDisconnect = true;
+            return;
         }
 
-        seamless_loading_screen$haltDisconnect = !seamless_loading_screen$haltDisconnect;
+        // Clear the flag first, because the task can run the disconnect straight away
+        // (freeze mode, or no world to take a screenshot of)
+        seamless_loading_screen$haltDisconnect = false;
+        ci.cancel();
+        OnLeaveHelper.beginScreenshotTask(() -> this.onDisconnect(info));
     }
 }

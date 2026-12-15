@@ -36,7 +36,12 @@ public abstract class ServerInfoMixin implements ServerInfoExtension {
 
     @Inject(method = "copyNameIconFrom", at = @At("TAIL"))
     private void copyFrom(ServerData info, CallbackInfo callback) {
-        seamless_loading_screen$displayMode = ((ServerInfoMixin) (Object) info).seamless_loading_screen$displayMode;
+        copyDisplayModeFrom(info);
+    }
+
+    @Override
+    public void copyDisplayModeFrom(ServerData other) {
+        seamless_loading_screen$displayMode = ((ServerInfoMixin) (Object) other).seamless_loading_screen$displayMode;
     }
 
     @Override

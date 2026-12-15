@@ -1,18 +1,29 @@
 package com.minenash.seamless_loading_screen.test;
 
+import com.minenash.seamless_loading_screen.DisplayMode;
 import com.minenash.seamless_loading_screen.FadeScreen;
+import com.minenash.seamless_loading_screen.OnLeaveHelper;
 import com.minenash.seamless_loading_screen.ScreenshotLoader;
 import com.minenash.seamless_loading_screen.SeamlessLoadingScreen;
+import com.minenash.seamless_loading_screen.ServerInfoExtension;
 import com.minenash.seamless_loading_screen.config.SeamlessLoadingScreenConfig;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.client.gui.screens.ManageServerScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.gui.screens.multiplayer.ServerSelectionList;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldSelectionList;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.ServerList;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.ChatVisiblity;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.MixinEnvironment;
@@ -24,7 +35,9 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Leaves a world from the pause menu, checks that the screenshot is written, then rejoins the world from the
@@ -59,12 +72,14 @@ public class SeamlessLoadingScreenClientTest implements FabricClientGameTest {
         });
         check(!context.computeOnClient(client -> ScreenshotLoader.loaded), "there is no screenshot before leaving the world");
         context.takeScreenshot("sls-in-world");
+        int[] windowSize = context.computeOnClient(client -> new int[]{client.getWindow().getWidth(), client.getWindow().getHeight()});
 
         leaveThroughPauseMenu(context);
         check(Files.isRegularFile(file), "leaving the world wrote " + file.getFileName());
         int colors = distinctColors(file);
         check(colors > 16, "the saved screenshot shows the world (" + colors + " colors)");
-        check(context.computeOnClient(client -> client.getWindow().getWidth() != 4000), "the window size is restored after the screenshot");
+        int[] windowAfter = context.computeOnClient(client -> new int[]{client.getWindow().getWidth(), client.getWindow().getHeight()});
+        check(windowAfter[0] == windowSize[0] && windowAfter[1] == windowSize[1], "the window size is restored after the screenshot (" + windowAfter[0] + "x" + windowAfter[1] + ")");
 
         // Rejoin through the world list, which is what sets the screenshot for a singleplayer world.
         // The blur is turned on so its path runs too. It is off by default.
@@ -135,7 +150,135 @@ public class SeamlessLoadingScreenClientTest implements FabricClientGameTest {
         check(configScreen.startsWith("dev.isxander.yacl3"), "the settings open the YACL config screen (" + configScreen + ")");
         context.takeScreenshot("sls-config-screen");
         context.setScreen(TitleScreen::new);
+
+        testLeaveWithoutScreenshot(context);
+        testServerDisconnects(context);
+        testServerEditSavesDisplayMode(context);
         LOGGER.info("All Seamless Loading Screen checks passed");
+    }
+
+    /**
+     * A leave task must not wait for a screenshot that can never be taken.
+     */
+    private static void testLeaveWithoutScreenshot(ClientGameTestContext context) {
+        // A server can disconnect the player before any world loads, so there is nothing to take a screenshot of.
+        AtomicBoolean ranWithoutWorld = new AtomicBoolean();
+        context.runOnClient(client -> OnLeaveHelper.beginScreenshotTask(() -> ranWithoutWorld.set(true)));
+        check(ranWithoutWorld.get() && !OnLeaveHelper.attemptScreenShot, "with no world loaded, the leave task runs at once without a screenshot");
+
+        // If the screenshot is never taken, the task gives up and leaves anyway. With no world the render hook
+        // never runs, which stands in for a world that stops drawing.
+        AtomicBoolean ranAfterTimeout = new AtomicBoolean();
+        context.runOnClient(client -> {
+            OnLeaveHelper.attemptScreenShot = true;
+            OnLeaveHelper.onceFinished = () -> ranAfterTimeout.set(true);
+        });
+        context.waitTicks(20);
+        check(!ranAfterTimeout.get(), "the leave task waits for the screenshot at first");
+        context.waitFor(client -> ranAfterTimeout.get(), 200);
+        check(!context.computeOnClient(client -> OnLeaveHelper.attemptScreenShot), "a screenshot that never comes is given up and the leave task runs");
+    }
+
+    /**
+     * The server disconnects the player, the way a kick does.
+     */
+    private static void testServerDisconnects(ClientGameTestContext context) {
+        for (DisplayMode mode : List.of(DisplayMode.FREEZE, DisplayMode.ENABLED)) {
+            TestSingleplayerContext world = context.worldBuilder().create();
+            world.getConnection().waitForChunksRender();
+            String levelId = world.getWorldSave().getSaveDirectory().getFileName().toString();
+            context.runOnClient(client -> {
+                ScreenshotLoader.setScreenshot(levelId);
+                ScreenshotLoader.endBackgroundReplacment();
+                ScreenshotLoader.displayMode = mode;
+            });
+            Path file = context.computeOnClient(client -> client.gameDirectory.toPath().resolve(ScreenshotLoader.getFileName()));
+            deleteIfExists(file);
+
+            world.getServer().runOnServer(server -> server.getPlayerList().getPlayers()
+                    .forEach(player -> player.connection.disconnect(Component.literal("Disconnected by the gametest"))));
+            context.waitFor(client -> client.level == null && client.gui.screen() instanceof DisconnectedScreen, 1200);
+            check(true, "a server disconnect in " + mode + " mode leaves the world and shows the disconnect screen");
+            if (mode == DisplayMode.FREEZE) {
+                check(!Files.exists(file), "a server disconnect in freeze mode takes no screenshot");
+            } else {
+                check(Files.isRegularFile(file), "a server disconnect takes the screenshot before leaving");
+            }
+            context.takeScreenshot("sls-disconnected-" + mode.name().toLowerCase());
+            context.setScreen(TitleScreen::new);
+            context.waitTicks(5);
+        }
+        context.runOnClient(client -> ScreenshotLoader.displayMode = DisplayMode.ENABLED);
+    }
+
+    /**
+     * The display mode button on the edit server screen has to be saved with the server.
+     */
+    private static void testServerEditSavesDisplayMode(ClientGameTestContext context) {
+        // An unreachable address, so pinging fails fast and nothing leaves the machine.
+        context.runOnClient(client -> {
+            ServerList servers = new ServerList(client);
+            servers.load();
+            while (servers.size() > 0) servers.remove(servers.get(0));
+            servers.add(new ServerData("SLS test server", "127.0.0.1:1", ServerData.Type.OTHER), false);
+            servers.save();
+        });
+        context.setScreen(() -> new JoinMultiplayerScreen(new TitleScreen()));
+        context.waitFor(client -> serverEntry(client) != null);
+        context.runOnClient(client -> serverList(client).setSelected(serverEntry(client)));
+        context.clickScreenButton("selectServer.edit");
+        context.waitFor(client -> client.gui.screen() instanceof ManageServerScreen);
+        // The button label joins several texts, so it is found by its text and clicked with the mouse.
+        double[] button = context.computeOnClient(client -> {
+            for (var child : client.gui.screen().children()) {
+                if (child instanceof Button b && b.getMessage().getString().startsWith("Seamless Screen")) {
+                    double scale = (double) client.getWindow().getScreenWidth() / client.getWindow().getGuiScaledWidth();
+                    return new double[]{(b.getX() + b.getWidth() / 2.0) * scale, (b.getY() + b.getHeight() / 2.0) * scale};
+                }
+            }
+            throw new AssertionError("The display mode button is not on the edit server screen");
+        });
+        context.getInput().setCursorPos(button[0], button[1]);
+        context.waitTick();
+        // Minecraft 26.4 numbers mouse buttons from 1, see MouseButtonInfo.isLeftMouse
+        context.getInput().pressMouse(1);
+        check(context.computeOnClient(client -> ((ServerInfoExtension) editingServer(client)).getDisplayMode() == DisplayMode.FREEZE), "the display mode button changes the server being edited");
+        context.clickScreenButton("gui.done");
+        context.waitFor(client -> client.gui.screen() instanceof JoinMultiplayerScreen);
+        DisplayMode saved = context.computeOnClient(client -> {
+            ServerList servers = new ServerList(client);
+            servers.load();
+            return ((ServerInfoExtension) servers.get(0)).getDisplayMode();
+        });
+        check(saved == DisplayMode.FREEZE, "changing the display mode of an existing server is saved (" + saved + ")");
+        context.setScreen(TitleScreen::new);
+    }
+
+    private static ServerData editingServer(Minecraft client) {
+        try {
+            Field field = ManageServerScreen.class.getDeclaredField("serverData");
+            field.setAccessible(true);
+            return (ServerData) field.get(client.gui.screen());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static ServerSelectionList serverList(Minecraft client) {
+        if (!(client.gui.screen() instanceof JoinMultiplayerScreen screen)) return null;
+        for (var child : screen.children()) {
+            if (child instanceof ServerSelectionList list) return list;
+        }
+        return null;
+    }
+
+    private static ServerSelectionList.OnlineServerEntry serverEntry(Minecraft client) {
+        ServerSelectionList list = serverList(client);
+        if (list == null) return null;
+        for (var entry : list.children()) {
+            if (entry instanceof ServerSelectionList.OnlineServerEntry online) return online;
+        }
+        return null;
     }
 
     private static void leaveThroughPauseMenu(ClientGameTestContext context) {

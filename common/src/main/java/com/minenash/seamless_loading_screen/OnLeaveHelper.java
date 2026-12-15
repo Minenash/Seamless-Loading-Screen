@@ -27,6 +27,14 @@ public class OnLeaveHelper {
 
     public static boolean attemptScreenShot = false;
 
+    /**
+     * Game ticks to wait for the screenshot before leaving without it
+     */
+    private static final int SCREENSHOT_TIMEOUT_TICKS = 100;
+
+    private static boolean capturePending = false;
+    private static int ticksWaiting = 0;
+
     public static Runnable onceFinished = () -> {
     };
 
@@ -39,15 +47,28 @@ public class OnLeaveHelper {
      * @param runnable Tasks to be performed after taking the screenshot
      */
     public static void beginScreenshotTask(Runnable runnable) {
-        if (ScreenshotLoader.displayMode == DisplayMode.FREEZE) {
+        var client = Minecraft.getInstance();
+
+        // Without a world, such as when a server disconnects the player before the world loads,
+        // nothing is drawn to take a screenshot of
+        if (ScreenshotLoader.displayMode == DisplayMode.FREEZE || client.level == null) {
             runnable.run();
             return;
         }
 
-        attemptScreenShot = true;
-        onceFinished = runnable;
+        // A screenshot is already on its way, so run this task after the first one
+        if (attemptScreenShot || capturePending) {
+            Runnable first = onceFinished;
+            onceFinished = () -> {
+                first.run();
+                runnable.run();
+            };
+            return;
+        }
 
-        var client = Minecraft.getInstance();
+        attemptScreenShot = true;
+        ticksWaiting = 0;
+        onceFinished = runnable;
 
         //Change First Person before screenshot
         client.options.setCameraType(CameraType.FIRST_PERSON);
@@ -84,6 +105,7 @@ public class OnLeaveHelper {
         var client = Minecraft.getInstance();
 
         attemptScreenShot = false;
+        capturePending = true;
 
         String name = ScreenshotLoader.getFileName();
 
@@ -92,7 +114,28 @@ public class OnLeaveHelper {
         Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), nativeImage -> client.schedule(() -> onScreenshotTaken(name, nativeImage)));
     }
 
+    /**
+     * Called every game tick. If the screenshot has not been taken in time, for example because the world
+     * stopped drawing, leave without it so the player is not stuck.
+     */
+    public static void tick() {
+        if (!attemptScreenShot && !capturePending) return;
+        if (++ticksWaiting < SCREENSHOT_TIMEOUT_TICKS) return;
+
+        LOGGER.warn("[SeamlessLoadingScreen]: The screenshot was not taken in time, leaving without it");
+        attemptScreenShot = false;
+        capturePending = false;
+        finish();
+    }
+
     private static void onScreenshotTaken(String name, NativeImage nativeImage) {
+        // The task already gave up waiting for this screenshot
+        if (!capturePending) {
+            nativeImage.close();
+            return;
+        }
+        capturePending = false;
+
         var client = Minecraft.getInstance();
 
         try {
@@ -129,8 +172,11 @@ public class OnLeaveHelper {
         else
             nativeImage.close();
 
-        //--
+        finish();
+    }
 
+    private static void finish() {
+        var client = Minecraft.getInstance();
         var resolution = SeamlessLoadingScreenConfig.get().resolution;
 
         if(resolution != SeamlessLoadingScreenConfig.ScreenshotResolution.Native) {
@@ -142,11 +188,10 @@ public class OnLeaveHelper {
             client.resizeGui();
         }
 
-        //--
-
-        onceFinished.run();
-
+        ticksWaiting = 0;
+        Runnable task = onceFinished;
         onceFinished = () -> {};
+        task.run();
     }
 
     private static void updateIcon(File iconFile, NativeImage nativeImage) {

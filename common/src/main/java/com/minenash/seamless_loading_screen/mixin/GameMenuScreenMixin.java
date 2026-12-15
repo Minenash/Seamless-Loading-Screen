@@ -15,9 +15,14 @@ public abstract class GameMenuScreenMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/reporting/DraftIconButton;<init>(IILnet/minecraft/network/chat/Component;Lnet/minecraft/client/gui/components/Button$OnPress;Lnet/minecraft/client/gui/components/Tooltip;Ljava/util/function/Predicate;)V"),
             index = 3)
     private Button.OnPress adjust(Button.OnPress onPress) {
-        return button -> OnLeaveHelper.beginScreenshotTask(() -> {
-            onPress.onPress(button);
-        });
+        return button -> {
+            // Vanilla turns the button off in its action, which now runs after the screenshot,
+            // so turn it off here to stop a second click from leaving twice
+            button.active = false;
+            OnLeaveHelper.beginScreenshotTask(() -> {
+                onPress.onPress(button);
+            });
+        };
     }
 
 }

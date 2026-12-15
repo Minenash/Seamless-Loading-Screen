@@ -35,6 +35,11 @@ public abstract class MinecraftClientMixin {
         }
     }
 
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void tickScreenshotTask(CallbackInfo ci) {
+        OnLeaveHelper.tick();
+    }
+
     //----
 
     @Inject(method = "stop", at = @At("HEAD"), cancellable = true)
