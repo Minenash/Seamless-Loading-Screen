@@ -1,18 +1,15 @@
 package com.minenash.seamless_loading_screen.mixin;
 
-import net.minecraft.client.gui.hud.DebugHud;
+import net.minecraft.client.gui.components.DebugScreenOverlay;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-@Mixin(DebugHud.class)
+@Mixin(DebugScreenOverlay.class)
 public interface DebugHudAccesor {
 
-    @Accessor("showDebugHud")
-    void seamless$showDebugHud(boolean value);
-
-    @Accessor("renderingChartVisible")
+    @Accessor("renderProfilerChart")
     void seamless$renderingChartVisible(boolean value);
 
-    @Accessor("renderingAndTickChartsVisible")
+    @Accessor("renderFpsCharts")
     void seamless$renderingAndTickChartsVisible(boolean value);
 }

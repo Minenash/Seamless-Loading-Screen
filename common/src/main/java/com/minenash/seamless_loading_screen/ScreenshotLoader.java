@@ -1,20 +1,19 @@
 package com.minenash.seamless_loading_screen;
 
 import com.minenash.seamless_loading_screen.config.SeamlessLoadingScreenConfig;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
-import net.minecraft.SharedConstants;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gl.*;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.render.*;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.NativeImageBackedTexture;
-import net.minecraft.client.util.Window;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.Uuids;
-import org.lwjgl.opengl.GL30;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.FileUtil;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.awt.*;
@@ -24,13 +23,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.regex.Pattern;
 
-import static net.minecraft.client.render.DefaultFramebufferSet.MAIN_ONLY;
-
 public class ScreenshotLoader {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Pattern RESERVED_FILENAMES_PATTERN = Pattern.compile(".*\\.|(?:COM|CLOCK\\$|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?", Pattern.CASE_INSENSITIVE);
-    public static Identifier SCREENSHOT = Identifier.of(SeamlessLoadingScreen.MODID, "screenshot");
+    public static Identifier SCREENSHOT = Identifier.fromNamespaceAndPath(SeamlessLoadingScreen.MODID, "screenshot");
     public static double imageRatio = 1;
     public static boolean loaded = false;
     public static DisplayMode displayMode = DisplayMode.ENABLED;
@@ -39,6 +36,7 @@ public class ScreenshotLoader {
     public static float timeDelta;
     public static boolean replacebg = false;
     private static String fileName = "";
+    private static @Nullable TextureResources texture;
 
     public static void endBackgroundReplacment() {
         replacebg = false;
@@ -53,16 +51,16 @@ public class ScreenshotLoader {
     }
 
     private static void setFileName(String newFileName) {
-        var session = MinecraftClient.getInstance().getSession();
+        var session = Minecraft.getInstance().getUser();
 
-        var offlineUUID = Uuids.getOfflinePlayerUuid(session.getUsername());
-        var sessionUUID = session.getUuidOrNull();
+        var offlineUUID = UUIDUtil.createOfflinePlayerUUID(session.getName());
+        var sessionUUID = session.getProfileId();
 
         var baseFileDir = "screenshots/worlds/";
 
         if(SeamlessLoadingScreenConfig.get().saveScreenshotsByUsername) {
             var userDir = (sessionUUID != null && !sessionUUID.equals(offlineUUID))
-                    ? cleanFileName(session.getUsername())
+                    ? cleanFileName(session.getName())
                     : "offline";
 
             baseFileDir = "screenshots/" + userDir + "/worlds/";
@@ -94,9 +92,17 @@ public class ScreenshotLoader {
                 LOGGER.info("Name: " + ScreenshotLoader.fileName);
             }
 
-            NativeImageBackedTexture image = new NativeImageBackedTexture(NativeImage.read(in));
-            MinecraftClient.getInstance().getTextureManager().registerTexture(SCREENSHOT, image);
-            imageRatio = image.getImage().getWidth() / (double) image.getImage().getHeight();
+            try (NativeImage image = NativeImage.read(in)) {
+                TextureManager textureManager = Minecraft.getInstance().getTextureManager();
+                if (texture != null) {
+                    textureManager.release(SCREENSHOT);
+                    texture.close();
+                    texture = null;
+                }
+                texture = TextureResources.from2dImage(() -> "Seamless Loading Screen screenshot", image);
+                textureManager.registerProvider(SCREENSHOT, new ExternalTextureProvider(texture));
+                imageRatio = image.getWidth() / (double) image.getHeight();
+            }
             loaded = true;
             time = SeamlessLoadingScreenConfig.get().time;
             timeDelta = 1F / SeamlessLoadingScreenConfig.get().fade;
@@ -109,7 +115,7 @@ public class ScreenshotLoader {
     }
 
     private static String cleanFileName(String fileName) {
-        for (char c : SharedConstants.INVALID_CHARS_LEVEL_NAME) fileName = fileName.replace(c, '_');
+        for (char c : FileUtil.ILLEGAL_FILE_CHARACTERS) fileName = fileName.replace(c, '_');
 
         if (RESERVED_FILENAMES_PATTERN.matcher(fileName).matches()) fileName = "_" + fileName + "_";
 
@@ -118,25 +124,22 @@ public class ScreenshotLoader {
         return fileName;
     }
 
-    public static void render(Screen screen, DrawContext context) {
-        RenderSystem.enableBlend();
-
+    public static void render(Screen screen, GuiGraphicsExtractor context) {
         int w = (int) (imageRatio * screen.height);
-        context.drawTexture(RenderLayer::getGuiTextured, SCREENSHOT, screen.width / 2 - w / 2, 0, 0.0F, 0.0F, w, screen.height, w, screen.height);
+        context.blit(GuiPipeline.TEXTURED, SCREENSHOT, screen.width / 2 - w / 2, 0, 0.0F, 0.0F, w, screen.height, w, screen.height);
 
         renderAfterEffects(screen, context, 1f);
-        RenderSystem.disableBlend();
     }
 
-    public static void renderAfterEffects(Screen screen, DrawContext context, float fadeValue) {
+    public static void renderAfterEffects(Screen screen, GuiGraphicsExtractor context, float fadeValue) {
         renderTint(screen, context, fadeValue);
 
         if (SeamlessLoadingScreenConfig.get().enableScreenshotBlur) {
-            renderBlur(SeamlessLoadingScreenConfig.get().screenshotBlurQuality);
+            renderBlur(context, SeamlessLoadingScreenConfig.get().screenshotBlurQuality);
         }
     }
 
-    public static void renderTint(Screen screen, DrawContext context, float fadeValue) {
+    public static void renderTint(Screen screen, GuiGraphicsExtractor context, float fadeValue) {
         Color color = SeamlessLoadingScreenConfig.get().tintColor;
 
         int red = color.getRed();
@@ -155,12 +158,19 @@ public class ScreenshotLoader {
 
     //-----
 
-    public static void renderBlur(float quality) {
-        var client = MinecraftClient.getInstance();
-        PostEffectProcessor postEffectProcessor = client.getShaderLoader().loadPostEffect(Identifier.ofVanilla("blur"), MAIN_ONLY);
-        if (postEffectProcessor != null) {
-            postEffectProcessor.setUniforms("Radius", quality);
-            postEffectProcessor.render(client.getFramebuffer(), client.gameRenderer.pool);
+    /**
+     * The GUI is drawn after extraction in 26.4, so the blur is requested for everything drawn so far
+     * (the screenshot and tint). The blur shader reads its radius from the menu blur setting of this
+     * frame, which is replaced here with the configured quality.
+     */
+    public static void renderBlur(GuiGraphicsExtractor context, float quality) {
+        context.nextStratum();
+        try {
+            context.blurBeforeThisStratum();
+        } catch (IllegalStateException e) {
+            // Another element already blurred this frame, and the GUI can only blur once per frame.
+            return;
         }
+        Minecraft.getInstance().gameRenderer.gameRenderState().optionsRenderState.menuBackgroundBlurriness = Math.round(quality);
     }
 }

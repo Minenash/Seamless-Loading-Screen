@@ -1,33 +1,32 @@
 package com.minenash.seamless_loading_screen;
 
-import dev.architectury.injectables.annotations.ExpectPlatform;
+import com.minenash.seamless_loading_screen.fabric.PlatformFunctionsImpl;
 
 import java.nio.file.Path;
 
+/**
+ * The 26.4 build has no Architectury step, so these calls go straight to the Fabric implementation.
+ */
 public class PlatformFunctions {
 
     /**
      * This is our actual method to {@link PlatformFunctions#getConfigDirectory()}.
      */
-    @ExpectPlatform
     public static Path getConfigDirectory() {
-        throw new AssertionError();
+        return PlatformFunctionsImpl.getConfigDirectory();
     }
 
-    @ExpectPlatform
     public static boolean isClientEnv() {
-        throw new AssertionError();
+        return PlatformFunctionsImpl.isClientEnv();
     }
 
     //---
 
-    @ExpectPlatform
     public static Path getGameDir() {
-        throw new AssertionError();
+        return PlatformFunctionsImpl.getGameDir();
     }
 
-    @ExpectPlatform
     public static boolean isDevEnv() {
-        throw new AssertionError();
+        return PlatformFunctionsImpl.isDevEnv();
     }
 }
