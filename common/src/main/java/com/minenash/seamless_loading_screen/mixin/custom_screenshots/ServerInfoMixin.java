@@ -3,8 +3,8 @@ package com.minenash.seamless_loading_screen.mixin.custom_screenshots;
 import com.minenash.seamless_loading_screen.DisplayMode;
 import com.minenash.seamless_loading_screen.ServerInfoExtension;
 import com.minenash.seamless_loading_screen.config.SeamlessLoadingScreenConfig;
-import net.minecraft.client.network.ServerInfo;
-import net.minecraft.nbt.NbtCompound;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.nbt.CompoundTag;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -13,37 +13,36 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(ServerInfo.class)
+@Mixin(ServerData.class)
 public abstract class ServerInfoMixin implements ServerInfoExtension {
 
     @Shadow
-    public String address;
+    public String ip;
     @Unique
     private DisplayMode seamless_loading_screen$displayMode = DisplayMode.ENABLED;
 
-    @Inject(method = "fromNbt", at = @At("RETURN"))
-    private static void deserialize(NbtCompound tag, CallbackInfoReturnable<ServerInfo> callback) {
+    @Inject(method = "read", at = @At("RETURN"))
+    private static void deserialize(CompoundTag tag, CallbackInfoReturnable<ServerData> callback) {
 //        System.out.println("READ: ");
-        if (!tag.contains("screenshotDisplayMode", 8)) return;
-
-        ((ServerInfoMixin) (Object) callback.getReturnValue()).seamless_loading_screen$displayMode = Enum.valueOf(DisplayMode.class, tag.getString("screenshotDisplayMode"));
+        tag.getString("screenshotDisplayMode").ifPresent(mode ->
+                ((ServerInfoMixin) (Object) callback.getReturnValue()).seamless_loading_screen$displayMode = Enum.valueOf(DisplayMode.class, mode));
     }
 
-    @Inject(method = "toNbt", at = @At("RETURN"))
-    private void serialize(CallbackInfoReturnable<NbtCompound> callback) {
+    @Inject(method = "write", at = @At("RETURN"))
+    private void serialize(CallbackInfoReturnable<CompoundTag> callback) {
 //        System.out.println("SET: " + displayMode.toString());
         callback.getReturnValue().putString("screenshotDisplayMode", seamless_loading_screen$displayMode.toString());
     }
 
-    @Inject(method = "copyFrom", at = @At("TAIL"))
-    private void copyFrom(ServerInfo info, CallbackInfo callback) {
+    @Inject(method = "copyNameIconFrom", at = @At("TAIL"))
+    private void copyFrom(ServerData info, CallbackInfo callback) {
         seamless_loading_screen$displayMode = ((ServerInfoMixin) (Object) info).seamless_loading_screen$displayMode;
     }
 
     @Override
     public DisplayMode getDisplayMode() {
         for (String blacklistedAddress : SeamlessLoadingScreenConfig.get().blacklistedAddresses) {
-            if (this.address.contains(blacklistedAddress)) {
+            if (this.ip.contains(blacklistedAddress)) {
                 return DisplayMode.DISABLED;
             }
         }

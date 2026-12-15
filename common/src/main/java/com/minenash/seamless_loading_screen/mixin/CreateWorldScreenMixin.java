@@ -1,8 +1,8 @@
 package com.minenash.seamless_loading_screen.mixin;
 
 import com.minenash.seamless_loading_screen.ScreenshotLoader;
-import net.minecraft.client.gui.screen.world.CreateWorldScreen;
-import net.minecraft.client.gui.screen.world.WorldCreator;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -15,10 +15,10 @@ public abstract class CreateWorldScreenMixin {
 
     @Shadow
     @Final
-    WorldCreator worldCreator;
+    WorldCreationUiState uiState;
 
-    @Inject(method = "createLevel", at = @At("HEAD"))
+    @Inject(method = "onCreate", at = @At("HEAD"))
     private void setFilename(CallbackInfo ci) {
-        ScreenshotLoader.setScreenshot(worldCreator.getWorldDirectoryName());
+        ScreenshotLoader.setScreenshot(uiState.getTargetFolder());
     }
 }

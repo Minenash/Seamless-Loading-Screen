@@ -2,7 +2,7 @@ package com.minenash.seamless_loading_screen;
 
 import com.minenash.seamless_loading_screen.config.SeamlessLoadingScreenConfig;
 import com.mojang.logging.LogUtils;
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -16,6 +16,8 @@ public class SeamlessLoadingScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static boolean changeWorldJoinScreen = false;
+
+    public static boolean terrainScreenReplaced = false;
 
 
     public static void onInitializeClient() {
@@ -32,7 +34,7 @@ public class SeamlessLoadingScreen {
         }
     }
 
-    public static void openSettingsScreen(MinecraftClient client) {
-        client.setScreen(SeamlessLoadingScreenConfig.getInstance().generateScreen(client.currentScreen));
+    public static void openSettingsScreen(Minecraft client) {
+        client.gui.setScreen(SeamlessLoadingScreenConfig.getInstance().generateScreen(client.gui.screen()));
     }
 }

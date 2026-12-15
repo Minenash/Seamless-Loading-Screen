@@ -2,13 +2,12 @@ package com.minenash.seamless_loading_screen;
 
 import com.minenash.seamless_loading_screen.config.SeamlessLoadingScreenConfig;
 import com.minenash.seamless_loading_screen.mixin.DebugHudAccesor;
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.Perspective;
-import net.minecraft.client.render.GameRenderer;
-import net.minecraft.client.render.RenderTickCounter;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.util.ScreenshotRecorder;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.util.Util;
 import org.slf4j.Logger;
 
@@ -48,14 +47,14 @@ public class OnLeaveHelper {
         attemptScreenShot = true;
         onceFinished = runnable;
 
-        var client = MinecraftClient.getInstance();
+        var client = Minecraft.getInstance();
 
         //Change First Person before screenshot
-        client.options.setPerspective(Perspective.FIRST_PERSON);
+        client.options.setCameraType(CameraType.FIRST_PERSON);
 
         //Disable F3 menu due to profiler crashing
-        if(MinecraftClient.getInstance().getDebugHud().shouldShowDebugHud()){
-            MinecraftClient.getInstance().getDebugHud().toggleDebugHud();
+        if(client.debugEntries.isOverlayVisible()){
+            client.debugEntries.toggleDebugOverlay();
         }
 //        var debugHudAccess = (DebugHudAccesor) client.inGameHud.getDebugHud();
 //        debugHudAccess.seamless$showDebugHud(false);
@@ -66,26 +65,35 @@ public class OnLeaveHelper {
 
         if(resolution == SeamlessLoadingScreenConfig.ScreenshotResolution.Native) return;
 
-        var window = MinecraftClient.getInstance().getWindow();
+        var window = Minecraft.getInstance().getWindow();
 
-        old_FrameBufferWidth = window.getFramebufferWidth();
-        old_FrameBufferHeight = window.getFramebufferHeight();
+        old_FrameBufferWidth = window.getWidth();
+        old_FrameBufferHeight = window.getHeight();
 
-        window.setFramebufferWidth(resolution.width);
-        window.setFramebufferHeight(resolution.height);
+        window.setWidth(resolution.width);
+        window.setHeight(resolution.height);
 
-        client.onResolutionChanged();
+        client.resizeGui();
     }
 
     /**
-     * Inject after World Rendering within {@link GameRenderer#render(RenderTickCounter, boolean)} method before {@link MinecraftClient#getWindow()}
+     * Inject after World Rendering within {@link GameRenderer#render()}, before the GUI is drawn.
+     * The frame is read back from the GPU later, so the rest of the work waits for the image.
      */
     public static void takeScreenShot() {
-        var client = MinecraftClient.getInstance();
+        var client = Minecraft.getInstance();
+
+        attemptScreenShot = false;
 
         String name = ScreenshotLoader.getFileName();
 
-        NativeImage nativeImage = ScreenshotRecorder.takeScreenshot(client.getFramebuffer()); //width and height args do nothing
+        // The callback runs during the next frame. Leaving the world from there could start a
+        // nested frame, so the work moves to the main task queue.
+        Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), nativeImage -> client.schedule(() -> onScreenshotTaken(name, nativeImage)));
+    }
+
+    private static void onScreenshotTaken(String name, NativeImage nativeImage) {
+        var client = Minecraft.getInstance();
 
         try {
             File file = new File(name);
@@ -100,7 +108,7 @@ public class OnLeaveHelper {
                 file.createNewFile();
             }
 
-            nativeImage.writeTo(file);
+            nativeImage.writeToFile(file);
 
             if (SeamlessLoadingScreenConfig.get().archiveScreenshots) {
                 String fileName = "screenshots/worlds/archive/" + name.substring(name.lastIndexOf("/"), name.length() - 4) + "_" + new SimpleDateFormat("yyyy-MM-dd_HH.mm.ss").format(new Date()) + ".png";
@@ -109,29 +117,29 @@ public class OnLeaveHelper {
 
                 if (!archiveFile.exists()) archiveFile.createNewFile();
 
-                nativeImage.writeTo(archiveFile);
+                nativeImage.writeToFile(archiveFile);
             }
         } catch (IOException e) {
             LOGGER.error("[SeamlessLoadingScreen]: Unable to take a screenshot on leaving of a world, such will not be saved! [Name: {}]", name);
             LOGGER.error(e.toString());
         }
 
-        if (SeamlessLoadingScreenConfig.get().updateWorldIcon && client.isInSingleplayer())
-            updateIcon(client.getServer().getIconFile().get().toFile(), nativeImage);
-
-        attemptScreenShot = false;
+        if (SeamlessLoadingScreenConfig.get().updateWorldIcon && client.isLocalServer())
+            updateIcon(client.getSingleplayerServer().getWorldScreenshotFile().get().toFile(), nativeImage);
+        else
+            nativeImage.close();
 
         //--
 
         var resolution = SeamlessLoadingScreenConfig.get().resolution;
 
         if(resolution != SeamlessLoadingScreenConfig.ScreenshotResolution.Native) {
-            var window = MinecraftClient.getInstance().getWindow();
+            var window = Minecraft.getInstance().getWindow();
 
-            window.setFramebufferWidth(old_FrameBufferWidth);
-            window.setFramebufferHeight(old_FrameBufferHeight);
+            window.setWidth(old_FrameBufferWidth);
+            window.setHeight(old_FrameBufferHeight);
 
-            client.onResolutionChanged();
+            client.resizeGui();
         }
 
         //--
@@ -142,7 +150,7 @@ public class OnLeaveHelper {
     }
 
     private static void updateIcon(File iconFile, NativeImage nativeImage) {
-        Util.getIoWorkerExecutor().execute(() -> {
+        Util.ioPool().execute(() -> {
             int i = nativeImage.getWidth();
             int j = nativeImage.getHeight();
             int k = 0;
@@ -157,7 +165,7 @@ public class OnLeaveHelper {
 
             try (NativeImage nativeImage2 = new NativeImage(64, 64, false)) {
                 nativeImage.resizeSubRectTo(k, l, i, j, nativeImage2);
-                nativeImage2.writeTo(iconFile);
+                nativeImage2.writeToFile(iconFile);
             } catch (IOException e) {
                 LOGGER.error("[SeamlessLoadingScreen] Unable to update the world icon!", e);
             } finally {

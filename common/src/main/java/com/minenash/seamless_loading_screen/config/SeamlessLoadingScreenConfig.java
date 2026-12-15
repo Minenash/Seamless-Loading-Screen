@@ -8,10 +8,9 @@ import dev.isxander.yacl3.config.ConfigEntry;
 import dev.isxander.yacl3.config.v2.api.ConfigClassHandler;
 import dev.isxander.yacl3.config.v2.api.SerialEntry;
 import dev.isxander.yacl3.config.v2.api.serializer.GsonConfigSerializerBuilder;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
 
 import java.awt.*;
 import java.util.List;
@@ -20,7 +19,7 @@ public class SeamlessLoadingScreenConfig {
     private static final SafeColorTypeAdapter colorAdapter = new SafeColorTypeAdapter(() -> getDefaults().tintColor);
     private static final ConfigClassHandler<SeamlessLoadingScreenConfig> CONFIG_CLASS_HANDLER = ConfigClassHandler
             .createBuilder(SeamlessLoadingScreenConfig.class)
-            .id(Identifier.of("seamless_loading_screen", "config"))
+            .id(Identifier.fromNamespaceAndPath("seamless_loading_screen", "config"))
             .serializer(config -> GsonConfigSerializerBuilder.create(config)
                     .appendGsonBuilder(builder -> builder.setPrettyPrinting()
                             .disableHtmlEscaping()
@@ -48,7 +47,7 @@ public class SeamlessLoadingScreenConfig {
     @SerialEntry
     public boolean playSoundEffect = false;
     @SerialEntry
-    public String soundEffect = SoundEvents.UI_TOAST_OUT.id().toString();
+    public String soundEffect = SoundEvents.UI_TOAST_OUT.value().location().toString();
     @SerialEntry
     public float soundPitch = 1f; //min = 0f, max = 10f
     @SerialEntry
@@ -90,15 +89,15 @@ public class SeamlessLoadingScreenConfig {
         CONFIG_CLASS_HANDLER.save();
     }
 
-    private static Text getName(String id) {
-        return Text.translatable("seamless_loading_screen.config." + id);
+    private static Component getName(String id) {
+        return Component.translatable("seamless_loading_screen.config." + id);
     }
 
-    private static Text getDesc(String id) {
-        return Text.translatable("seamless_loading_screen.config." + id + ".description");
+    private static Component getDesc(String id) {
+        return Component.translatable("seamless_loading_screen.config." + id + ".description");
     }
     private static Identifier getImg(String id) {
-        return Identifier.of("seamless_loading_screen", "textures/config/" + id + ".webp");
+        return Identifier.fromNamespaceAndPath("seamless_loading_screen", "textures/config/" + id + ".webp");
     }
 
     public static YetAnotherConfigLib getInstance() {
@@ -131,7 +130,7 @@ public class SeamlessLoadingScreenConfig {
                             .controller(opt ->
                                     EnumControllerBuilder.create(opt)
                                     .enumClass(DisplayMode.class)
-                                    .valueFormatter(val -> Text.translatable("seamless_loading_screen.config.displayMode." + val.name().toLowerCase()))
+                                    .valueFormatter(val -> Component.translatable("seamless_loading_screen.config.displayMode." + val.name().toLowerCase()))
                             ).build();
 
                     var disableCameraOpt = Option.<Boolean>createBuilder()
@@ -217,7 +216,7 @@ public class SeamlessLoadingScreenConfig {
                             .binding(defaults.resolution, () -> config.resolution, (val) -> config.resolution = val)
                             .controller(opt -> EnumControllerBuilder.create(opt)
                                     .enumClass(ScreenshotResolution.class)
-                                    .valueFormatter(val -> Text.translatable("seamless_loading_screen.config.resolution." + val.name().toLowerCase()))
+                                    .valueFormatter(val -> Component.translatable("seamless_loading_screen.config.resolution." + val.name().toLowerCase()))
                             ).build();
 
                     var updateWorldIconOpt = Option.<Boolean>createBuilder()
